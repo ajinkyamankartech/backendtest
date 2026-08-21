@@ -11,7 +11,7 @@ const { WebSocketServer } = WebSocket;
 // SETTINGS
 // =======================================================
 
-const PORT = 8080;
+const PORT = process.env.PORT || 10000;
 const HOST = "0.0.0.0";
 
 const INDEX_FILE = path.join(
@@ -22,13 +22,17 @@ const INDEX_FILE = path.join(
 
 
 // =======================================================
-// COUNTDOWN STATE
+// GLOBAL COUNTDOWN STATE
 // =======================================================
 
 /*
- * The Node server is the authority.
+ * Node.js is the authority for the timer.
  *
- * Unity/browser clients never own the official timer.
+ * Unity and Admin only display the timer based
+ * on the server state.
+ *
+ * No persistence:
+ * if Node restarts, state returns to idle.
  */
 let countdown = {
 
@@ -114,7 +118,7 @@ function log(message)
 
 
 // =======================================================
-// LOCAL IP
+// GET LOCAL IP ADDRESSES
 // =======================================================
 
 function getLocalIPs()
@@ -155,14 +159,18 @@ function getLocalIPs()
 
 
 // =======================================================
-// SEND
+// SEND JSON TO ONE CLIENT
 // =======================================================
 
-function sendJson(socket, message)
+function sendJson(
+    socket,
+    message
+)
 {
     if (
+        !socket ||
         socket.readyState !==
-        WebSocket.OPEN
+            WebSocket.OPEN
     )
     {
         return;
@@ -170,29 +178,40 @@ function sendJson(socket, message)
 
 
     socket.send(
-        JSON.stringify(message)
+        JSON.stringify(
+            message
+        )
     );
 }
 
 
 // =======================================================
-// BROADCAST TO EVERY CONNECTION
+// BROADCAST TO ALL CLIENTS
 // =======================================================
 
-function broadcastToAll(message)
+function broadcastToAll(
+    message
+)
 {
     const json =
-        JSON.stringify(message);
+        JSON.stringify(
+            message
+        );
 
 
-    for (const client of wss.clients)
+    for (
+        const client
+        of wss.clients
+    )
     {
         if (
             client.readyState ===
-            WebSocket.OPEN
+                WebSocket.OPEN
         )
         {
-            client.send(json);
+            client.send(
+                json
+            );
         }
     }
 }
@@ -202,16 +221,23 @@ function broadcastToAll(message)
 // BROADCAST TO UNITY ONLY
 // =======================================================
 
-function broadcastToUnity(message)
+function broadcastToUnity(
+    message
+)
 {
     const json =
-        JSON.stringify(message);
+        JSON.stringify(
+            message
+        );
 
 
-    let count = 0;
+    let receiverCount = 0;
 
 
-    for (const client of wss.clients)
+    for (
+        const client
+        of wss.clients
+    )
     {
         if (
             client.readyState ===
@@ -220,14 +246,17 @@ function broadcastToUnity(message)
                 "unity"
         )
         {
-            client.send(json);
+            client.send(
+                json
+            );
 
-            count++;
+
+            receiverCount++;
         }
     }
 
 
-    return count;
+    return receiverCount;
 }
 
 
@@ -235,7 +264,9 @@ function broadcastToUnity(message)
 // CEREMONY EVENT
 // =======================================================
 
-function broadcastCeremonyEvent(eventName)
+function broadcastCeremonyEvent(
+    eventName
+)
 {
     const message = {
 
@@ -247,18 +278,20 @@ function broadcastCeremonyEvent(eventName)
 
 
     const receiverCount =
-        broadcastToUnity(message);
+        broadcastToUnity(
+            message
+        );
 
 
     log(
-        `EVENT "${eventName}" -> ` +
+        `EVENT "${eventName}" → ` +
         `${receiverCount} Unity client(s)`
     );
 }
 
 
 // =======================================================
-// COUNTDOWN SNAPSHOT
+// GET COUNTDOWN STATE
 // =======================================================
 
 function getCountdownState()
@@ -271,7 +304,8 @@ function getCountdownState()
 
 
     if (
-        countdown.state === "running"
+        countdown.state ===
+        "running"
     )
     {
         remainingSeconds =
@@ -280,7 +314,8 @@ function getCountdownState()
                 (
                     countdown.endTimeMs -
                     now
-                ) / 1000
+                )
+                / 1000
             );
     }
 
@@ -313,10 +348,12 @@ function getCountdownState()
 
 
 // =======================================================
-// SEND COUNTDOWN STATE TO ONE CLIENT
+// SEND COUNTDOWN STATE TO SINGLE CLIENT
 // =======================================================
 
-function sendCountdownState(socket)
+function sendCountdownState(
+    socket
+)
 {
     sendJson(
         socket,
@@ -331,8 +368,12 @@ function sendCountdownState(socket)
 
 function broadcastCountdownState()
 {
+    const state =
+        getCountdownState();
+
+
     broadcastToAll(
-        getCountdownState()
+        state
     );
 }
 
@@ -341,20 +382,27 @@ function broadcastCountdownState()
 // START COUNTDOWN
 // =======================================================
 
-function startCountdown(durationSeconds)
+function startCountdown(
+    durationSeconds
+)
 {
     const duration =
-        Number(durationSeconds);
+        Number(
+            durationSeconds
+        );
 
 
     if (
-        !Number.isFinite(duration) ||
+        !Number.isFinite(
+            duration
+        ) ||
         duration <= 0
     )
     {
         log(
-            "Countdown start rejected - invalid duration."
+            "Invalid countdown duration."
         );
+
 
         return false;
     }
@@ -385,14 +433,27 @@ function startCountdown(durationSeconds)
         "========================================"
     );
 
-    log(
-        `COUNTDOWN STARTED: ${duration}s`
-    );
 
     log(
-        `End Time: ` +
-        `${new Date(countdown.endTimeMs).toLocaleTimeString()}`
+        `COUNTDOWN STARTED → ${duration}s`
     );
+
+
+    log(
+        `Start: ` +
+        `${new Date(
+            countdown.startTimeMs
+        ).toLocaleTimeString()}`
+    );
+
+
+    log(
+        `End: ` +
+        `${new Date(
+            countdown.endTimeMs
+        ).toLocaleTimeString()}`
+    );
+
 
     log(
         "========================================"
@@ -400,7 +461,7 @@ function startCountdown(durationSeconds)
 
 
     /*
-     * Immediately synchronize everyone.
+     * Immediately synchronize every client.
      */
     broadcastCountdownState();
 
@@ -416,10 +477,11 @@ function startCountdown(durationSeconds)
 function completeCountdown()
 {
     /*
-     * Prevent duplicate completion messages.
+     * Prevent duplicate completion.
      */
     if (
-        countdown.state !== "running"
+        countdown.state !==
+        "running"
     )
     {
         return;
@@ -434,9 +496,11 @@ function completeCountdown()
         "========================================"
     );
 
+
     log(
         "COUNTDOWN COMPLETED"
     );
+
 
     log(
         "========================================"
@@ -444,25 +508,23 @@ function completeCountdown()
 
 
     /*
-     * First send authoritative completed state.
-     *
-     * Important for late joiners and normal clients.
+     * Send authoritative final countdown state.
      */
     broadcastCountdownState();
 
 
     /*
-     * Extra immediate safeguard event.
+     * Additional completion event.
      *
-     * Unity CountdownManager can respond to this
-     * immediately.
+     * Unity uses this as an immediate safeguard
+     * to load TestB.
      */
-    broadcastToAll({
-
-        type:
-            "countdown_completed"
-
-    });
+    broadcastToAll(
+        {
+            type:
+                "countdown_completed"
+        }
+    );
 }
 
 
@@ -474,13 +536,17 @@ function resetCountdown()
 {
     countdown = {
 
-        state: "idle",
+        state:
+            "idle",
 
-        startTimeMs: 0,
+        startTimeMs:
+            0,
 
-        endTimeMs: 0,
+        endTimeMs:
+            0,
 
-        durationSeconds: 0
+        durationSeconds:
+            0
 
     };
 
@@ -489,9 +555,11 @@ function resetCountdown()
         "========================================"
     );
 
+
     log(
         "COUNTDOWN RESET"
     );
+
 
     log(
         "========================================"
@@ -499,9 +567,9 @@ function resetCountdown()
 
 
     /*
-     * All Unity clients receive idle state.
+     * Sends idle state to Unity.
      *
-     * CountdownManager can then return them to TestA.
+     * Unity can return to TestA.
      */
     broadcastCountdownState();
 }
@@ -513,8 +581,15 @@ function resetCountdown()
 
 wss.on(
     "connection",
-    (socket, request) =>
+    (
+        socket,
+        request
+    ) =>
     {
+        // -----------------------------------------------
+        // Default client information
+        // -----------------------------------------------
+
         socket.clientType =
             "unknown";
 
@@ -536,12 +611,12 @@ wss.on(
 
 
         log(
-            `New WebSocket Connection: ${remoteAddress}`
+            `NEW CONNECTION → ${remoteAddress}`
         );
 
 
         // ===================================================
-        // HEARTBEAT
+        // HEARTBEAT RESPONSE
         // ===================================================
 
         socket.on(
@@ -555,7 +630,7 @@ wss.on(
 
 
         // ===================================================
-        // MESSAGE
+        // RECEIVE MESSAGE
         // ===================================================
 
         socket.on(
@@ -575,15 +650,16 @@ wss.on(
                 catch (error)
                 {
                     log(
-                        `Invalid JSON from ${remoteAddress}`
+                        `INVALID JSON → ${remoteAddress}`
                     );
+
 
                     return;
                 }
 
 
                 // ===========================================
-                // REGISTER
+                // REGISTER CLIENT
                 // ===========================================
 
                 if (
@@ -608,7 +684,7 @@ wss.on(
 
 
                     log(
-                        `REGISTERED | ` +
+                        `REGISTERED → ` +
                         `${socket.clientType} | ` +
                         `${socket.deviceId} | ` +
                         `${socket.clientName}`
@@ -616,10 +692,12 @@ wss.on(
 
 
                     /*
-                     * VERY IMPORTANT
+                     * Very important:
                      *
-                     * Every new/reconnecting client gets
-                     * the current authoritative countdown.
+                     * Whenever a Unity WebGL build reconnects,
+                     * immediately send current countdown state.
+                     *
+                     * This allows timer resume.
                      */
                     sendCountdownState(
                         socket
@@ -631,7 +709,7 @@ wss.on(
 
 
                 // ===========================================
-                // NORMAL CEREMONY EVENT
+                // CEREMONY EVENT
                 // ===========================================
 
                 if (
@@ -642,7 +720,7 @@ wss.on(
                 )
                 {
                     log(
-                        `Admin Event: ` +
+                        `ADMIN EVENT → ` +
                         `${message.eventName}`
                     );
 
@@ -666,7 +744,7 @@ wss.on(
                 )
                 {
                     log(
-                        `Countdown start requested: ` +
+                        `COUNTDOWN START REQUEST → ` +
                         `${message.durationSeconds}s`
                     );
 
@@ -706,7 +784,7 @@ wss.on(
                 )
                 {
                     log(
-                        "Countdown reset requested."
+                        "COUNTDOWN RESET REQUEST"
                     );
 
 
@@ -727,7 +805,7 @@ wss.on(
                 )
                 {
                     log(
-                        `STATUS | ` +
+                        `UNITY STATUS → ` +
                         `${message.deviceId} | ` +
                         `${message.status}`
                     );
@@ -738,7 +816,7 @@ wss.on(
 
 
                 // ===========================================
-                // MANUAL COUNTDOWN STATE REQUEST
+                // REQUEST CURRENT TIMER
                 // ===========================================
 
                 if (
@@ -755,16 +833,22 @@ wss.on(
                 }
 
 
+                // ===========================================
+                // UNKNOWN
+                // ===========================================
+
                 log(
-                    `Unknown message: ` +
-                    `${JSON.stringify(message)}`
+                    `UNKNOWN MESSAGE → ` +
+                    `${JSON.stringify(
+                        message
+                    )}`
                 );
             }
         );
 
 
         // ===================================================
-        // CLOSE
+        // DISCONNECT
         // ===================================================
 
         socket.on(
@@ -772,7 +856,7 @@ wss.on(
             () =>
             {
                 log(
-                    `DISCONNECTED | ` +
+                    `DISCONNECTED → ` +
                     `${socket.clientType} | ` +
                     `${socket.deviceId} | ` +
                     `${socket.clientName}`
@@ -790,7 +874,8 @@ wss.on(
             error =>
             {
                 log(
-                    `Socket Error: ${error.message}`
+                    `SOCKET ERROR → ` +
+                    `${error.message}`
                 );
             }
         );
@@ -799,16 +884,13 @@ wss.on(
 
 
 // =======================================================
-// COUNTDOWN UPDATE LOOP
+// COUNTDOWN SERVER LOOP
 // =======================================================
 
 /*
  * Runs once per second.
  *
- * Node remains the authority.
- *
- * Unity does its own visual countdown between syncs,
- * but gets corrected by the server every second.
+ * Node is the official source of truth.
  */
 const countdownInterval =
     setInterval(
@@ -827,6 +909,10 @@ const countdownInterval =
                 Date.now();
 
 
+            // -------------------------------------------
+            // TIMER FINISHED
+            // -------------------------------------------
+
             if (
                 now >=
                 countdown.endTimeMs
@@ -834,15 +920,18 @@ const countdownInterval =
             {
                 completeCountdown();
 
+
                 return;
             }
 
 
-            /*
-             * Re-sync all clients.
-             */
+            // -------------------------------------------
+            // RE-SYNC EVERY CLIENT
+            // -------------------------------------------
+
             broadcastCountdownState();
         },
+
         1000
     );
 
@@ -851,6 +940,10 @@ const countdownInterval =
 // WEBSOCKET HEARTBEAT
 // =======================================================
 
+/*
+ * Detects browsers / Unity clients that disappeared
+ * without closing cleanly.
+ */
 const heartbeatInterval =
     setInterval(
         () =>
@@ -865,7 +958,14 @@ const heartbeatInterval =
                     false
                 )
                 {
+                    log(
+                        `TERMINATING DEAD CONNECTION → ` +
+                        `${socket.deviceId}`
+                    );
+
+
                     socket.terminate();
+
 
                     continue;
                 }
@@ -878,6 +978,7 @@ const heartbeatInterval =
                 socket.ping();
             }
         },
+
         30000
     );
 
@@ -926,8 +1027,17 @@ server.listen(
 
 
         console.log(
+            `PORT: ${PORT}`
+        );
+
+
+        console.log("");
+
+
+        console.log(
             `Local Admin:`
         );
+
 
         console.log(
             `http://localhost:${PORT}`
@@ -945,9 +1055,11 @@ server.listen(
         {
             console.log("");
 
+
             console.log(
-                `Admin:`
+                "Local Network Admin:"
             );
+
 
             console.log(
                 `http://${address}:${PORT}`
@@ -955,8 +1067,9 @@ server.listen(
 
 
             console.log(
-                `Unity WebSocket:`
+                "Local Unity WebSocket:"
             );
+
 
             console.log(
                 `ws://${address}:${PORT}`
@@ -964,17 +1077,26 @@ server.listen(
         }
 
 
+        console.log("");
         console.log(
             "=============================================="
         );
+
 
         console.log(
             "Countdown State: IDLE"
         );
 
+
         console.log(
-            "Waiting for connections..."
+            "Waiting for Admin / Unity connections..."
         );
+
+
+        console.log(
+            "=============================================="
+        );
+
 
         console.log("");
     }
